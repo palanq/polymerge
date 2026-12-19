@@ -13,6 +13,12 @@
 debug/
 merged.png
 
+# The one exception to the above: a set kept on the developer's machine only.
+# night_sky is screenshots of an ongoing game that must not be public, so the
+# whole directory stays out of the repo. tools/baseline.py skips a set whose
+# directory is absent, so a clone without it still runs (see LOCAL_ONLY there).
+tests/night_sky/
+
 # tools/baseline.py's stored run, captured on demand with -o. Regenerable, and a
 # stale one sitting in the tree invites comparing against the wrong baseline.
 before.json

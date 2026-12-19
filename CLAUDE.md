@@ -38,7 +38,7 @@ shoreline/              shoreline inference -- a separate program, and
 
 **There is still no automated test runner in the sense of assertions, but
 `tools/baseline.py` is the stand-in and should be used.** It runs polymerge
-over all 27 sets and prints one table of worst `--cross-check`, explored union,
+over all 28 sets and prints one table of worst `--cross-check`, explored union,
 conflicts, city bars, ruins and per-shot fog lock, and
 `--compare` diffs that against a stored JSON run and prints only what moved. Capture a "before" table, make
 the change, compare. It is what caught an "obviously inert" refactor silently
@@ -242,7 +242,7 @@ per-file rects, key them on something unambiguous.
 - **Test sets live under `tests/<set>/`**, each holding its own screenshots
   plus that set's `merged.png` and `debug/`, so a set is entirely
   self-contained. One PyCharm run configuration per set writes back into its
-  own folder. Validate changes with `tools/baseline.py` (which runs all 27 and
+  own folder. Validate changes with `tools/baseline.py` (which runs all 28 and
   diffs the tracked numbers), then read the console output and debug overlays
   for anything it flags. **Every set is 16x16, 18x18 or 20x20** — the two 16s
   are both replays (`fogless`, `replay_ss2`), and sizes **11 and 14 have no real
@@ -278,6 +278,7 @@ per-file rects, key them on something unambiguous.
   | `scorched_earth` | **18x18** | 2 | the corpus's only **majority-red** population bar (Icalus, (15,6)); city-bar ground truth |
   | `control_c` | **18x18** | 2 | from the predecessor bot's own control set; blind check; tall content on an explored NW rim |
   | `control_d` | 20x20 | 3 | from the predecessor bot's own control set; blind check |
+  | `night_sky` | **18x18** | 2 | **local only, not in the repo**; real bot failure; night sky brighter than `--dark-thresh`; most zoomed-out shot; disjoint views |
 
   **`control_c` and `control_d` are the two boards kept from the predecessor
   bot's `Control Screenshots/`**, board size stated in the original filenames.
@@ -287,6 +288,37 @@ per-file rects, key them on something unambiguous.
   anything else in the table for that reason alone. `control_c` was added
   specifically to test whether tall content on an explored NW rim inflates the
   board span. It does not.
+
+  **`night_sky` is local-only: its screenshots are an ongoing game and must
+  never be committed or published.** `.gitignore` excludes the directory and
+  `tools/baseline.py` lists it in `LOCAL_ONLY`, so a clone without it skips the
+  set with a note rather than failing. Do not move it under any other name, and
+  do not describe its game content here beyond what the pipeline measured.
+
+  It came from a real bot failure: a player was refused three
+  times in a row — a bare `!merge` with "no screenshot spans the whole board"
+  and `!merge 18` twice with *"This looks like a 18x18 board, not 18x18"* — on
+  shots that merge perfectly at 18. It is the regression test for three things
+  nothing else in the corpus reaches:
+  - **A night sky brighter than `--dark-thresh`.** The starfield brightens
+    toward the bottom of the frame (V 38–50), so the board fuses with it and
+    both shots need the sunrise-sky fallback. Not a sunrise — the fallback is
+    about *any* sky the brightness test cannot separate. `detect_map_size`
+    lacked that fallback, which is why the bare `!merge` refused.
+  - **The most zoomed-out shot in the corpus.** `s2.webp` shows the whole board
+    at s_it ~2.43 (a ~33px fog period), past `missized_test/z2.png`'s 2.23. Its
+    period reading is the corpus's worst (18.46 tiles at a stated 18), and it
+    differs by 2% between detection and anchoring on the same mask — see the
+    deferred item on the period's phase sensitivity.
+  - **The stated-size check's refusal contradicting itself**, fixed by making
+    the bar and the named size one rounding (see the board-size check).
+
+  The two views are **disjoint** — `s1.webp` is one player's replay showing the
+  west of the board, `s2.webp` another's whole-board view with the east
+  explored — so `--cross-check` reports `n/a`, as on `basin_treaties`. Judge it
+  on its fog lock (74/171), union (245) and **0 conflicts**. Both shots also
+  carry chrome the corpus had little of: a replay banner with a "Skip" pill,
+  and a "Turn complete" toast over the board's north corner.
 
   `star_change` is the regression test for two separate defects, one per shot,
   and both were invisible in a composite that looked fine:
@@ -414,7 +446,7 @@ per-file rects, key them on something unambiguous.
   per-tile, in the same way the three sets above are: two turns of one board,
   so any per-tile claim can be made twice and compared.
 
-  Twenty-seven sets but fewer distinct boards — `test_screenshots`, `test_ss_2` and
+  Twenty-eight sets but fewer distinct boards — `test_screenshots`, `test_ss_2` and
   `beautiful_test3` are all the same map, which is worth remembering when
   judging whether a change generalizes (it also gives ruin-vision detection
   three independent looks at the same ruins; see below). Mixed aspect ratios,
@@ -681,14 +713,17 @@ per-file rects, key them on something unambiguous.
   371/400, 261/400, 238/324, 202/400, 190/400, 278/400, 361/400, 237/324,
   90/400, 295/400, 329/400, 279/324, 290/324, 350/400, 214/324, 50/324, 69/324,
   247/400, 50/324, 78/324, 256/256, 256/256, 224/324, 233/324, 240/324,
-  240/400**; conflicts
-  **16, 19, 3, 4, 0, 0, 12, 23, 2, 0, 0, 25, 2, 27, 10, 1, 4, 0, 15, 0, 0, 0, 0, 1, 10, 2, 1**; city population bars found (`--city-bars`) **16, 18, 18, 8, 9, 7, 17, 16, 9, 3, 7, 16, 8, 17, 9, 6, 3, 2, 11, 2, 2, 1, 1, 8, 10, 8, 10** (242 in total); ruins found
+  240/400, 245/324**; conflicts
+  **16, 19, 3, 4, 0, 0, 12, 23, 2, 0, 0, 25, 2, 27, 10, 1, 4, 0, 15, 0, 0, 0, 0, 1, 10, 2, 1, 0**; city population bars found (`--city-bars`) **16, 18, 18, 8, 9, 7, 17, 16, 9, 3, 7, 16, 8, 17, 9, 6, 3, 2, 11, 2, 2, 1, 1, 8, 10, 8, 10, 8** (250 in total); ruins found
   (`--ruin-vision`, after adjacency clustering) **3, 3, 0, 0, 0, 0, 0, 3, 0, 11,
-  0, 0, 0, 0, 0, 0, 0, 5, 0, 9, 3, 0, 0, 0, 0, 0, 0** — 37 in total, on the seven
+  0, 0, 0, 0, 0, 0, 0, 5, 0, 9, 3, 0, 0, 0, 0, 0, 0, 0** — 37 in total, on the seven
   sets with an Elyrion player and zero everywhere else.
-  All four lists are **27 long and in the table's order**; they ran 25 long
+  All four lists are **28 long and in the table's order**; they ran 25 long
   against a 27-set corpus for a while, because `control_c` and `control_d` were
-  added to `tools/baseline.py` without being entered here.
+  added to `tools/baseline.py` without being entered here. **Several entries
+  are stale against the current `tools/baseline.py` table** (e.g. `test_ss_3`
+  union 260 not 261, `xizauh` conflicts 13 not 15); trust the harness, and
+  refresh these from a fresh run rather than editing one number at a time.
   `fogless` is the only set at a **full** union (256/256), and trivially so: a
   replay shows the whole board, so its union is a check that nothing was *lost*,
   not that anything was explored. Its **0 conflicts** is the number to watch
@@ -1326,7 +1361,8 @@ relearned:
   All of that is this file's business, not the player's: they cannot act on it,
   and a smart player infers the shape of the problem from the remedy anyway.
   The clauses are gone — *"no screenshot spans the whole board"*, *"these
-  screenshots have no fog left to measure"* — and the reasoning lives in the
+  screenshots don't have enough fog left to measure"* (it said "no fog" until
+  `pol_archi_test` started reaching it with 45 fog tiles) — and the reasoning lives in the
   code comments where it was always meant to. **This is the failure mode to
   watch when adding a refusal here**: explaining the merge to someone who only
   wants their map back is the natural thing to write and the wrong thing to
@@ -2244,7 +2280,27 @@ sits in [N+0.61, N+0.90], and consistently so on both the 18x18 and 20x20
 boards, as it should for an absolute wall height expressed in tiles. Subtracting it
 recovers N to within ±0.13, leaving a ~0.4-tile margin before the answer would
 round differently. The run fails with the correct size named when the median
-across shots disagrees by more than 0.4.
+across shots **rounds to a different size** (half-up, so 18.5 → 19).
+
+**That rule used to be a separate 0.4-tile bar (`MAP_SIZE_STATED_TOL`), and the
+gap between the two produced a refusal that contradicted itself.** The bar
+refused anything more than 0.4 off; the message then named the size by
+rounding, which only moves at 0.5. A real bot failure landed in that window:
+`night_sky/s2.webp` measured **18.46** at a stated 18 and the player was told
+*"This looks like a 18x18 board, not 18x18"* — three times, with a bare
+`!merge` refusing as well (see the sky fallback below). The merge at 18 was
+perfect (fog lock 74/171, 0 conflicts). Making the refusal and the message one
+computation gives away nothing worth having: a wrong stated size reads about
+**2** tiles off, since the sizes are at least 2 apart, so the bar moving from 0.4
+to 0.5 spends margin nobody was using, and `CONFLICT_FRAC_SUSPECT` stays behind
+it. It also means the check can no longer refuse a size `detect_map_size` just
+rounded to itself. Note Python's `round` is banker's rounding — `round(18.5)` is
+18 — which is why the code uses `floor(x + 0.5)`.
+
+`night_sky`'s 0.46 is the **largest honest reading in the corpus** (the
+previous worst was 0.32), and almost all of it is `fog_period_scale` reading
+s2's 33.2px period as 32.7px — see the deferred item on the period's phase
+sensitivity, for which that shot is now the clearest evidence.
 
 This is now the primary wrong-`--map-size` guard, and it is strictly stronger
 than `--min-fog-lock`, which `fog_period_scale` can defeat (see the standing
@@ -2297,11 +2353,23 @@ Three properties are what make it not-a-guess, and all three matter:
   taking any pair it can find. A sole pair must clear `--min-edge-support` on
   both sides and two pairs must agree within `EDGE_PAIR_MAX_SPREAD`. That is
   what makes a phantom pair unusable. Note the reason `pol_archi_test` yields
-  nothing is *not* this, despite what this file long claimed: `detect_map_size`
-  runs on the plain brightness mask and has no sunrise-sky fallback, and both
-  that set's shots need one, so both report `[none]` — every edge, not just a
-  phantom pair. Verified identical before and after `_board_component`, so it
-  was never about kick's phantom. Normalize each pair by the *template's* span in its own
+  nothing is *not* this, despite what this file long claimed — and it is no
+  longer the edges at all. It now **shares `anchor_to_template`'s sunrise-sky
+  fallback, on the same trigger** (no edge in one of the two directions from
+  brightness alone), through `Shot.sky_masks`, which builds the rebuilt masks
+  *without* replacing the shot's own: detection must see what anchoring will,
+  but must not make anchoring's rebuild decision for it. Under a separate cache
+  key, since those are not the shot's masks. Before this, detection ran on the
+  brightness mask only, so a shot whose sky is brighter than `--dark-thresh`
+  could show the whole board and still "not span" it — `night_sky/s2.webp`, a
+  night sky that brightens toward the bottom of the frame (V 38–50). With the
+  fallback that shot measures 18.04 and a bare `!merge` merges.
+  `pol_archi_test` now finds every edge on both shots and stops one step later,
+  at the fog period: ~86% explored, its 45 fog tiles are too scattered to read a
+  repeat off. Its refusal therefore changed from "no screenshot spans the whole
+  board" to the no-fog wording, which is why that wording now says *not enough*
+  fog rather than *no* fog — the board has fog, and the old sentence would have
+  been false. Normalize each pair by the *template's* span in its own
   direction when comparing them — the a and b spans differ by 0.17% even on a
   square board (1858.93 vs 1862.05 at 20x20), which is nothing against the 3%
   threshold but not nothing against the 0.00–1.24% healthy pairs report.
@@ -5637,6 +5705,24 @@ This is pre-existing, not a consequence of moving the floor to 0.30 — the same
 sensitivity is there at 0.45, and the old corpus simply sat on a good phase.
 What moving the floor did was land `badland_test2` on a bad one, taking the
 worst intra-set detect spread from 0.16 to 0.36 against the 0.5 refusal bar.
+
+**`night_sky/s2.webp` is the clearest evidence yet, and it cost a real player
+a merge.** It is the most zoomed-out shot in the corpus (true period ~33.2px,
+s_it ~2.43), and the *same mask* gives two answers depending only on the
+template supplying `tile_px`: **33.4px (18.04 tiles)** under `detect_map_size`,
+which probes with `huge`, and **32.7px (18.46)** under anchoring, which uses
+`large`. That 2% swing is what put the shot past the old 0.4 stated-size bar.
+`joint_register`'s refined zoom puts the period at 33.18px. Measured on that
+shot, refitting a wider quadratic over the fine pass's existing 11 samples gives
+33.20 at no extra cost, and fitting the period through its own multiples (peaks
+at P, 2P, 3P, 4P) gives 33.20 too — and reads `test_screenshots/e.jpg` at
+**61.60** against a refined 61.60, where the current estimator says 62.12. The
+multiples fit costs ~3x the period measurement as written (the fine pass is
+~75% of it); half resolution and narrower windows should take most of that
+back, unmeasured. **Either fix moves every shot's `implied_n`, so
+`BOARD_SPAN_WALL_TILES` (fitted on the old estimator) must be re-derived with
+it** — which may also explain the 18-boards-read-low bias the edge bullet
+records.
 
 **Do not fix this by hunting a lucky `lo`.** That is fitting to today's corpus
 and leaves the next zoomed-out screenshot in the same trap. The fix is in the

@@ -73,7 +73,20 @@ SETS = {
     # explored NW rim inflates the board span -- it does not; see CLAUDE.md.
     "control_c": 18,
     "control_d": 20,
+    # A real bot failure: a night sky brightening past --dark-thresh toward the
+    # bottom (so both shots need the sunrise-sky fallback), and s2.webp the
+    # most zoomed-out shot yet (a 32.7px fog period). It measured 18.46 at a
+    # stated 18 and was refused as "18x18, not 18x18"; see CLAUDE.md.
+    # LOCAL_ONLY: an ongoing game, never committed.
+    "night_sky": 18,
 }
+
+# Sets whose screenshots are deliberately not in the repo (.gitignore), kept
+# only on a developer's machine -- night_sky is an ongoing game that must not be
+# public. A clone without the directory skips the set with a note instead of
+# failing; any other missing set is still an error, since that is a broken
+# checkout rather than a choice.
+LOCAL_ONLY = {"night_sky"}
 
 # Sets that cannot run on the default flags. Empty, and kept for the next set
 # that needs one: a set needing a flag is a fact about the screenshots, the same
@@ -301,6 +314,12 @@ def main():
     unknown = [n for n in names if n not in SETS]
     if unknown:
         sys.exit(f"unknown set(s): {', '.join(unknown)}")
+    absent = [n for n in names if n in LOCAL_ONLY
+              and not os.path.isdir(os.path.join(TESTS, n))]
+    if absent:
+        print(f"skipping local-only set(s) not on this machine: "
+              f"{', '.join(absent)}", file=sys.stderr)
+        names = [n for n in names if n not in absent]
 
     table = {}
     with tempfile.TemporaryDirectory() as outdir:

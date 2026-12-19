@@ -21,7 +21,7 @@ chrome --top-crop/--bottom-crop don't cover:
 
 Requires: opencv-python >= 4.4, numpy
 """
-import argparse, collections, contextlib, glob, itertools, json, os, time
+import argparse, collections, contextlib, functools, glob, itertools, json, os, time
 import cv2
 import numpy as np
 
@@ -1030,11 +1030,6 @@ MISANCHOR_CORROBORATE_MAX_TILES = 0.20
 # --cross-check flags a pair past this many tiles apart. Healthy sets sit
 # under ~0.05; see CLAUDE.md for the pairs that exceed it without being wrong.
 CROSS_CHECK_FLAG_TILES = 0.10
-
-# How far the shots' own tile count may sit from a *stated* --map-size before
-# the run is refused as the wrong size. Every honest measurement in the corpus
-# lands within 0.32 of the truth and neighbouring sizes are 2 apart.
-MAP_SIZE_STATED_TOL = 0.4
 
 # How far two opposite edge pairs may disagree on the zoom before neither is
 # believed. Corpus spreads run 0.00-1.24%, the one outlier 25.99%; anything in
@@ -3056,17 +3051,35 @@ class Shot:
 
         Called from __init__, and again by sky_rebuild_for with the
         sunrise-sky test."""
-        self.valid_raw = build_valid_mask(self.img, rects, args.dark_thresh,
-                                          args.erode_px, self.top_crop,
-                                          args.bottom_crop, drop_sky=drop_sky)
-        # Geometry uses the un-eroded mask: erosion eats a zoom-dependent
-        # amount of board and would bias the scale.
-        self.edge_mask = build_valid_mask(self.img, rects, args.dark_thresh,
-                                          0, self.top_crop, args.bottom_crop,
-                                          drop_sky=drop_sky)
+        self.valid_raw, self.edge_mask = self._mask_pair(args, rects, drop_sky)
         # sift_mask() is derived from the masks just replaced.
         self._sift_mask = None
         self._subtract_badges()
+
+    def _mask_pair(self, args, rects, drop_sky):
+        """(valid_raw, edge_mask) as build_masks would set them, before badges."""
+        valid_raw = build_valid_mask(self.img, rects, args.dark_thresh,
+                                     args.erode_px, self.top_crop,
+                                     args.bottom_crop, drop_sky=drop_sky)
+        # Geometry uses the un-eroded mask: erosion eats a zoom-dependent
+        # amount of board and would bias the scale.
+        edge_mask = build_valid_mask(self.img, rects, args.dark_thresh,
+                                     0, self.top_crop, args.bottom_crop,
+                                     drop_sky=drop_sky)
+        return valid_raw, edge_mask
+
+    def sky_masks(self, args, rects):
+        """(edge_mask, valid) as the sunrise-sky rebuild would leave them, but
+        without replacing this shot's own masks.
+
+        For detect_map_size, which must see what anchoring will see but must
+        not decide for it: anchoring makes its own rebuild decision."""
+        valid_raw, edge_mask = self._mask_pair(args, rects, drop_sky=True)
+        valid = valid_raw & ~self.badge_mask if self.badge_mask is not None \
+            else valid_raw
+        if self.badge_halo is not None:
+            edge_mask = edge_mask & ~self.badge_halo
+        return edge_mask, valid
 
     def _subtract_badges(self):
         """Take the capture badge off valid/frame and its halo off edge_mask,
@@ -3147,15 +3160,18 @@ def _no_measurement_reason(why):
     tail = " " + RESTATE_SIZE.format(size_list())
     kinds = set(why.values())
     if kinds == {"no-fog"}:
-        # No re-photographing remedy: there is no fog to bring back.
-        return "these screenshots have no fog left to measure." + tail + "."
+        # No re-photographing remedy: there is no fog to bring back. "Not
+        # enough", not "no": pol_archi_test has 45 fog tiles, too scattered to
+        # read a repeat off, and a replay has none -- both land here.
+        return ("these screenshots don't have enough fog left to measure."
+                + tail + ".")
     if kinds == {"no-span"}:
         return ("no screenshot spans the whole board." + tail
                 + ", or with at least one screenshot that shows two opposite "
                   "sides of the board.")
     # Otherwise name the reason per shot, so the summary cannot contradict the
     # detail lines above it.
-    said = {"no-fog": "no fog left to measure against",
+    said = {"no-fog": "not enough fog left to measure against",
             "no-span": "does not span the board",
             "weak-pair": "its only edge pair is too weak to trust",
             "phantom-pair": "its edge pairs disagree, so one is a phantom",
@@ -3166,7 +3182,7 @@ def _no_measurement_reason(why):
 
 def detect_map_size(names, imgs, edge_mask, valid, hsv, dark_thresh,
                     min_support, min_scale_support, erode_px=0, cache=None,
-                    top_crop=0.0, bottom_crop=0.0):
+                    top_crop=0.0, bottom_crop=0.0, sky_masks=None):
     """Measure the board's size off the screenshots themselves.
 
     A shot spanning the board in one direction counts its tiles as span / fog
@@ -3177,7 +3193,10 @@ def detect_map_size(names, imgs, edge_mask, valid, hsv, dark_thresh,
     destructive failure there is. See CLAUDE.md, "Detecting the map size
     outright". `cache` shares the measurements with anchoring (ShotCache);
     `top_crop`/`bottom_crop` must match the masks' (`top_crop` may be a dict
-    by name, as Shot.top_crop is per shot)."""
+    by name, as Shot.top_crop is per shot). `sky_masks` maps a name to a
+    callable giving (edge_mask, valid) under the sunrise-sky test
+    (Shot.sky_masks), tried only where anchoring would try it; without it a
+    shot whose sky is brighter than --dark-thresh cannot be measured."""
     cache = cache if cache is not None else ShotCache()
     basis = _probe_basis(dark_thresh, erode_px)
     if basis is None:
@@ -3195,12 +3214,31 @@ def detect_map_size(names, imgs, edge_mask, valid, hsv, dark_thresh,
     with PHASES("detect map size"):
         for n in names:
             tc = top_crop[n] if isinstance(top_crop, dict) else top_crop
-            pts = cache.boundary(n, edge_mask[n], (dir_a, dir_b), tc, bottom_crop)
-            if len(pts) < 100:
+            key, valid_n = n, valid[n]
+            pts = cache.boundary(key, edge_mask[n], (dir_a, dir_b), tc,
+                                 bottom_crop)
+            off, support = edge_lines(pts) if len(pts) >= 100 else (None, None)
+            # anchor_to_template's sunrise-sky fallback, on its exact trigger
+            # (no edge in one of the two directions), so this measures what
+            # anchoring will: without it a sky brighter than --dark-thresh
+            # made a shot showing the whole board "not span" it (night_sky).
+            # A separate cache key, since these are not the shot's own masks.
+            pan_ok = off is not None and (
+                any(c >= min_support for c in support[:2])
+                and any(c >= min_support for c in support[2:]))
+            if not pan_ok and sky_masks is not None and n in sky_masks:
+                sky_edge, valid_n = sky_masks[n]()
+                key = n + "\0sky"
+                pts = cache.boundary(key, sky_edge, (dir_a, dir_b), tc,
+                                     bottom_crop)
+                off, support = (edge_lines(pts) if len(pts) >= 100
+                                else (None, None))
+                print(f"  {n}: no usable board edge from brightness alone -- "
+                      f"measuring with the sunrise-sky test")
+            if off is None:
                 print(f"  {n}: no board outline -- no size measurement")
                 why[n] = "no-outline"
                 continue
-            off, support = edge_lines(pts)
             have = [c >= min_scale_support for c in support]
             pairs = [(k, lo, hi) for k, (lo, hi) in enumerate([(0, 1), (2, 3)])
                      if have[lo] and have[hi]]
@@ -3219,7 +3257,7 @@ def detect_map_size(names, imgs, edge_mask, valid, hsv, dark_thresh,
                       f"not span the board, so it cannot count its tiles")
                 why[n] = "no-span"
                 continue
-            got = cache.period(n, imgs[n], valid[n], hsv[n], dir_a, tile_px)
+            got = cache.period(key, imgs[n], valid_n, hsv[n], dir_a, tile_px)
             if got is None:
                 print(f"  {n}: no periodic fog to measure the tile step "
                       f"against -- no size measurement")
@@ -3896,7 +3934,9 @@ def resolve_map_size(run):
             erode_px=args.erode_px,
             cache=shot_cache,
             top_crop={n: s.top_crop for n, s in shots.items()},
-            bottom_crop=args.bottom_crop)
+            bottom_crop=args.bottom_crop,
+            sky_masks={n: functools.partial(s.sky_masks, args, run.ui.get(n, []))
+                       for n, s in shots.items()})
     run.size_was_detected = size_was_detected
     run.shot_cache = shot_cache
 
@@ -4083,9 +4123,13 @@ def check_board_size(run):
         print(implausible_note(implied_n_bad))
     if implied_n_of:
         med = float(np.median(list(implied_n_of.values())))
-        if abs(med - args.map_size) > MAP_SIZE_STATED_TOL:
+        # Refuse only a measurement that names a *different* size. The bar and
+        # the size the message names must be one computation: a separate 0.4
+        # bar refused 18.46 and then named it "18x18, not 18x18" (night_sky).
+        # Half-up, not round(), which sends 18.5 to 18 and 17.5 to 18.
+        got = int(np.floor(med + 0.5))
+        if got != args.map_size:
             # Channel copy: one sentence. The per-shot evidence is on stdout.
-            got = int(round(med))
             raise SystemExit(
                 f"This looks like a {got}x{got} board, not "
                 f"{args.map_size}x{args.map_size}. Please retry with size "
