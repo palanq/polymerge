@@ -38,6 +38,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Lets the x86 runner execute the arm64 half's RUN steps. Emulation is slow
+      # for compiling, but every pinned dependency has an aarch64 wheel, so pip
+      # only downloads and unpacks. A pin without one would try to build from
+      # source here.
+      - uses: docker/setup-qemu-action@v3
+
       - uses: docker/setup-buildx-action@v3
 
       # GITHUB_TOKEN is minted per run by Actions -- there is no secret to
@@ -64,6 +70,9 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
+          # The bot's host is ARM. Both go out under the same tags and Docker
+          # pulls whichever matches, so compose.yaml needs no `platform:` key.
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

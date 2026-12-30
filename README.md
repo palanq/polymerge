@@ -40,7 +40,8 @@ python -m venv .venv
 The image is published to GHCR (`ghcr.io/palanq/polymerge`) whenever a push to
 `main` touches something the image contains -- the two scripts,
 `requirements.txt`, `Dockerfile`, `.dockerignore`, `Overlays/` or `Assets/`. A
-host needs only `compose.yaml` and a `.env`, not a checkout:
+host needs only `compose.yaml` and a `.env`, not a checkout. The image is built
+for x86-64 and ARM64, and Docker pulls the matching one:
 
 ```bash
 mkdir polybot && cd polybot
