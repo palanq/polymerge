@@ -80,7 +80,7 @@ unrelated image in the thread getting swept in, since only images someone
 explicitly marked ever qualify.
 """
 
-import asyncio, collections, contextlib, os, pathlib, re, shutil, statistics, sys, tempfile, time
+import asyncio, collections, contextlib, datetime, os, pathlib, re, shutil, statistics, sys, tempfile, time
 import traceback
 import typing
 
@@ -238,6 +238,10 @@ CREDIT_EMOJI = os.environ.get("POLYMERGE_CREDIT_EMOJI") or "<:arcticwolves:15414
 # lands. Different emoji either side of the edit would read as two events.
 WAIT_EMOJI = os.environ.get("POLYMERGE_WAIT_EMOJI") or "<:wolfwait:1541528693430681660>"
 HISTORY_LIMIT = 500         # how far back into the channel/thread to look for marks
+# Marked screenshots posted longer ago than this are ignored. In a shared
+# channel people mark shots from many games and never merge them, and without a
+# cutoff the next bare `!merge` picks all of them up.
+MARK_MAX_AGE_H = 48
 
 # One merge at a time. Each is CPU-bound and pegs a core for ~20s, so running
 # several concurrently makes all of them slower rather than any of them faster.
@@ -495,10 +499,17 @@ async def collect_marked_shots(channel):
     oldest first, skipping any the bot has already reacted DONE_EMOJI to (a
     prior merge already consumed them). Reaction state, not the bot process,
     is what makes this idempotent across repeated merges in one thread.
+
+    Posts older than MARK_MAX_AGE_H are ignored, by when they were posted:
+    Discord does not say when a reaction was added. Also returns how many
+    marked messages had no image, and how many were too old.
     """
     pairs = []
     scanned = img_msgs = 0
     barren = 0          # marked, but nothing usable on it
+    stale = 0           # marked and unmerged, but too old
+    cutoff = (discord.utils.utcnow()
+              - datetime.timedelta(hours=MARK_MAX_AGE_H))
     seen = {}
     # Deliberately NOT oldest_first=True. With no `after`, discord.py turns
     # that into "start at the beginning of the channel and walk forward", so
@@ -514,8 +525,9 @@ async def collect_marked_shots(channel):
         if not images:
             # Someone marking a text message or a PDF should hear about it --
             # silently ignoring it looks identical to the bot being broken.
-            if any(emoji_key(r.emoji) == emoji_key(MARK_EMOJI)
-                   for r in message.reactions):
+            if (message.created_at >= cutoff
+                    and any(emoji_key(r.emoji) == emoji_key(MARK_EMOJI)
+                            for r in message.reactions)):
                 barren += 1
             continue
         img_msgs += 1
@@ -526,16 +538,21 @@ async def collect_marked_shots(channel):
         consumed = any(emoji_key(r.emoji) == emoji_key(DONE_EMOJI) and r.me
                        for r in message.reactions)
         if marked and not consumed:
+            if message.created_at < cutoff:
+                stale += 1
+                continue
             pairs.extend((message, a) for a in images)
 
     # "It didn't find my reactions" has several very different causes -- wrong
-    # channel, out of history range, or an emoji that merely looks right. This
+    # channel, out of history range, too old, or an emoji that merely looks
+    # right. This
     # line separates them without guessing.
     print(f"scan #{channel}: {scanned} msgs, {img_msgs} with images, "
           f"reactions on those: {seen or '(none)'}, "
           f"want {emoji_debug(MARK_EMOJI)}, matched {len(pairs)}, "
-          f"marked-but-empty {barren}")
-    return pairs, barren
+          f"marked-but-empty {barren}, "
+          f"older than {MARK_MAX_AGE_H}h {stale}")
+    return pairs, barren, stale
 
 
 JPEG_FALLBACK_QUALITY = (95, 90, 85, 80)
@@ -1368,7 +1385,7 @@ def help_text():
     characters outright rather than truncating it -- so check len() before
     adding a bullet, *with* a deployment's longer custom emoji and prefix
     interpolated (MARK_EMOJI and DONE_EMOJI appear three times between them).
-    About 1650 characters at the defaults, 1740 with a beta instance's.
+    About 1630 characters at the defaults, 1720 with a beta instance's.
 
     The layer list is built from OVERLAY_HELP rather than written out, for the
     same anti-drift reason as everything else here: a layer the parser accepts
@@ -1424,8 +1441,8 @@ def help_text():
         f"- Up to {MAX_SHOTS} shots ({COMMAND_PREFIX}merge) or 3 (/merge); "
         f"{fmts}.\n"
         f"- After a reaction merge the bot reacts {DONE_EMOJI} on the shots "
-        f"used, so they aren't merged again. `{COMMAND_PREFIX}merge cleanup` "
-        f"does that to all marked shots without merging them.\n"
+        f"used, so they aren't merged again. Screenshots posted over "
+        f"{MARK_MAX_AGE_H} hours ago are ignored.\n"
         f"- Each screenshot needs two adjoining sides of the board in frame.\n"
         f"- The top and bottom 15% of each screenshot are cropped as UI.\n"
         f"- Purple outlines on fog mark ruins seen in Elyrion screenshots.\n"
@@ -1457,66 +1474,6 @@ def log_invocation(caller, what):
           + (perm_report(caller.channel, me) if me else "DM"))
 
 
-# Words that, alone after `!merge`, check off marked shots without merging them.
-CLEANUP_WORDS = ("cleanup", "clear")
-
-
-async def cleanup_marks(caller):
-    """React DONE_EMOJI on every unmerged MARK_EMOJI'd screenshot in the last
-    HISTORY_LIMIT messages, so the next merge here starts fresh.
-
-    For a shared channel where people mark shots from different games and never
-    merge them. It clears exactly what a bare `!merge` would have picked up,
-    because both read collect_marked_shots."""
-    # Checked up front rather than discovered per message: a refused reaction
-    # is still an API request, and there can be hundreds of them.
-    if (caller.guild and not
-            caller.channel.permissions_for(caller.guild.me).add_reactions):
-        await caller.send(f"Can't react to messages here. {SAD_EMOJI} Needs "
-                          f"the Add Reactions permission.")
-        return
-    cleared = failed = 0
-    # Discord rate-limits reactions, so a long backlog takes a while.
-    async with caller.typing():
-        try:
-            pairs, _ = await collect_marked_shots(caller.channel)
-        except discord.Forbidden:
-            await caller.send(
-                f"Can't read this channel's history. {SAD_EMOJI} Needs the "
-                f"Read Message History permission here.")
-            return
-        # One message can carry several images.
-        for m in {m.id: m for m, _ in pairs}.values():
-            try:
-                await m.add_reaction(DONE_EMOJI)
-                cleared += 1
-            except discord.NotFound:
-                pass        # deleted since the scan, so nothing left to clear
-            except discord.HTTPException as e:
-                failed += 1
-                print(f"#{caller.channel} cleanup: could not react on "
-                      f"{m.id}: {e}", file=sys.stderr)
-    print(f"#{caller.channel} cleanup: {cleared} cleared, {failed} failed")
-
-    def posts(n):
-        return f"{n} {MARK_EMOJI} post" + ("" if n == 1 else "s")
-
-    if not cleared and not failed:
-        await caller.send(f"Nothing to clean up: no unmerged {MARK_EMOJI} "
-                          f"screenshots in the last {HISTORY_LIMIT} messages.")
-        return
-    msg = ""
-    if cleared:
-        msg = (f"Cleaned up {posts(cleared)} without merging. {HAPPY_EMOJI} "
-               f"`{COMMAND_PREFIX}merge` will now only use screenshots marked "
-               f"{MARK_EMOJI} from here on.")
-    if failed:
-        msg += (f"{' ' if msg else ''}Couldn't react to {posts(failed)}, so "
-                f"`{COMMAND_PREFIX}merge` will still pick "
-                f"{'it' if failed == 1 else 'them'} up. {SAD_EMOJI}")
-    await caller.send(msg)
-
-
 @bot.command(name="merge")
 async def merge(ctx, size: str = None, *extras):
     """!merge [size] [layers...] in any order, either with screenshots attached
@@ -1535,11 +1492,6 @@ async def merge(ctx, size: str = None, *extras):
                                     + list(extras)))
     if size is not None and size.lower() in ("help", "?"):
         await caller.send(help_text())
-        return
-    # Only on its own: with other words it falls through to the
-    # unrecognized-word reply, since someone who typed a size wanted a merge.
-    if size is not None and size.lower() in CLEANUP_WORDS and not extras:
-        await cleanup_marks(caller)
         return
 
     # The size is optional, so are the layers, and neither has to come first --
@@ -1767,7 +1719,7 @@ async def do_merge(caller, map_size, overlays, base=None, allow_history=True):
     # are none do we fall back to scanning for MARK_EMOJI'd screenshots --
     # this is what lets a thread accumulate shots across many messages.
     source_messages = []
-    barren = 0
+    barren = stale = 0
     from_history = False
     # See do_merge's docstring: /merge passes allow_history=False, and an
     # empty caller.attachments there means "just redraw base's overlays",
@@ -1776,7 +1728,7 @@ async def do_merge(caller, map_size, overlays, base=None, allow_history=True):
     if not shots and allow_history:
         from_history = True
         try:
-            pairs, barren = await collect_marked_shots(caller.channel)
+            pairs, barren, stale = await collect_marked_shots(caller.channel)
         except discord.Forbidden:
             # Scanning needs Read Message History, which is easy to omit when
             # granting per-channel permissions. Name it rather than reporting
@@ -1810,6 +1762,11 @@ async def do_merge(caller, map_size, overlays, base=None, allow_history=True):
         if barren:
             message, it = ("message", "it") if barren == 1 else ("messages", "them")
             msg += f" ({barren} marked {message} had no image on {it}.)"
+        if stale:
+            posts, were = ("post", "was") if stale == 1 else ("posts", "were")
+            msg += (f" ({stale} marked {posts} {were} ignored for being over "
+                    f"{MARK_MAX_AGE_H} hours old. Post the screenshots again "
+                    f"to use them.)")
         await caller.send(msg)
         return
     if len(shots) > MAX_ATTACHMENTS:
@@ -1818,9 +1775,7 @@ async def do_merge(caller, map_size, overlays, base=None, allow_history=True):
         # only the shots that show the map, and that cannot be known until they
         # are downloaded (see MAX_ATTACHMENTS). polymerge applies it and its
         # refusal reaches the channel the same way every other one does.
-        hint = (f" Un-react some and try again, or "
-                f"`{COMMAND_PREFIX}merge cleanup` to skip them all."
-                if from_history
+        hint = (" Un-react some and try again." if from_history
                 else " Send fewer at a time.")
         # Deliberately not "the limit is N screenshots": the help tells the same
         # player the bot works on up to MAX_SHOTS shots, and two different
