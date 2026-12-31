@@ -3487,6 +3487,14 @@ def anchor_all(run):
     base = getattr(run, "base_bgr", None)
     if failed and (M_of or base is not None):
         lend_M, lend_scale = dict(M_of), dict(scale_of)
+        # fog_lock_guards will undo a refinement that locked no fog, so lend
+        # the anchor the shot ends up with, not the one it is about to lose.
+        for m in M_of:
+            if prior_of[m] is not None and not anchor_locks(run, m, M_of[m]):
+                lend_M[m] = prior_of[m]
+                lend_scale[m] = float(np.hypot(*prior_of[m][:2, 0]))
+                print(f"  {m}: refining it locked no fog, so it lends its "
+                      f"unrefined anchor")
         terr_of = {n: shots[n].terrain_mask() for n in list(M_of) + failed}
         # Keep the re-anchor outside this: nested PHASES double-count.
         with PHASES("anchor: SIFT zoom fallback"):
@@ -3589,6 +3597,19 @@ def locked(run, n):
     samples = run.samples
     return sum(1 for s in samples.values()
                if s.get(n, {}).get("fog_ncc", 0.0) >= FOG_LOCK_NCC)
+
+
+def anchor_locks(run, n, M):
+    """How many tiles n would lock at anchor M. Leaves no samples behind."""
+    s = run.shots[n]
+    keep, s.to_template = s.to_template, to_h(M)
+    warp_shot(run, n)
+    sample_shot(run, n)
+    lock = locked(run, n)
+    s.to_template = keep
+    for per in run.samples.values():
+        per.pop(n, None)
+    return lock
 
 
 def sift_hops(run, n, witnesses):

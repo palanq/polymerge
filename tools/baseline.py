@@ -79,6 +79,10 @@ SETS = {
     # stated 18 and was refused as "18x18, not 18x18"; see CLAUDE.md.
     # LOCAL_ONLY: an ongoing game, never committed.
     "night_sky": 18,
+    # A real bot failure: a replay where three shots borrow their zoom from the
+    # fourth. They took its noise-fitted refinement, which was then undone on
+    # the lender only, so 33% of tiles disagreed; see CLAUDE.md.
+    "houses_of_misha_fogless": 18,
 }
 
 # Sets whose screenshots are deliberately not in the repo (.gitignore), kept
@@ -118,7 +122,8 @@ SET_FLAGS = {}
 #     of an anchor nothing uses; the anchors the merge does use agree to 0.023
 #     tiles. Same shape as star_change's documented case.
 CROSS_CHECK_UNRELIABLE = {"test_ss_fruit", "test_ss_elyruins", "u_forest2",
-                          "fogless", "replay_ss2"}
+                          "fogless", "replay_ss2",
+                          "houses_of_misha_fogless"}
 
 IMAGE_EXT = (".jpg", ".jpeg", ".png", ".webp")
 
