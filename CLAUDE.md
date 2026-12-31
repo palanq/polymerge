@@ -38,7 +38,7 @@ shoreline/              shoreline inference -- a separate program, and
 
 **There is still no automated test runner in the sense of assertions, but
 `tools/baseline.py` is the stand-in and should be used.** It runs polymerge
-over all 28 sets and prints one table of worst `--cross-check`, explored union,
+over all 29 sets and prints one table of worst `--cross-check`, explored union,
 conflicts, city bars, ruins and per-shot fog lock, and
 `--compare` diffs that against a stored JSON run and prints only what moved. Capture a "before" table, make
 the change, compare. It is what caught an "obviously inert" refactor silently
@@ -279,6 +279,7 @@ per-file rects, key them on something unambiguous.
   | `control_c` | **18x18** | 2 | from the predecessor bot's own control set; blind check; tall content on an explored NW rim |
   | `control_d` | 20x20 | 3 | from the predecessor bot's own control set; blind check |
   | `night_sky` | **18x18** | 2 | **local only, not in the repo**; real bot failure; night sky brighter than `--dark-thresh`; most zoomed-out shot; disjoint views |
+  | `houses_of_misha_fogless` | **18x18** | 4 | replay; no fog; three shots borrow zoom from the fourth; false wrong-size warning regression test |
 
   **`control_c` and `control_d` are the two boards kept from the predecessor
   bot's `Control Screenshots/`**, board size stated in the original filenames.
@@ -2519,6 +2520,20 @@ Three things about the rule, all load-bearing:
   satisfy the guard. It is deliberately *not* gated on `--min-fog-lock > 0`,
   since a fogless board has to pass 0 to get that far at all — gating it there
   was the first attempt and it excluded precisely the case it was written for.
+
+**A shot that lends its zoom or pan must lend the anchor it will end up with**
+(`anchor_locks`, in `anchor_all`'s second pass). The revert above runs long
+after the SIFT borrow, so a fogless lender used to hand out its noise-fitted
+refinement and then be put back on its own prior, leaving every borrower at a
+zoom nothing else used. `tests/houses_of_misha_fogless` is the case, from a real
+bot run: only `IMG_6971.png` has an opposite edge pair, its refinement moved
++2.58%, and the other three inherited that. The merge reported 69 conflicts and
+33% of tiles disagreeing, so `CONFLICT_FRAC_SUSPECT` blamed a correct 18x18.
+A lender that locks no fog now lends its prior, which takes the set to 0
+conflicts. The failure is erratic, since it depends on where the noise lands:
+the same four shots rescaled to six widths gave 0 to 65 conflicts before and 0
+at every width after. It costs one warp and sample per lender, only when some
+shot needs to borrow.
 
 It composes with the borrow below rather than competing: `star_change/oum.png`
 locks 0, so it is reverted to its prior first and *then* offered the borrow,
