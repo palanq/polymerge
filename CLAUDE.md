@@ -901,6 +901,13 @@ composite twice. That is degenerate rather than a defect: a channel is one game,
 so a second simultaneous merge has nothing to add, and it costs a duplicate
 image rather than a wrong map. Don't "fix" it by moving the mark.
 
+**Marked screenshots posted over 48 hours ago are ignored** (`MARK_MAX_AGE_H`),
+because in a shared channel people mark shots from different games and never
+merge them, and a bare `!merge` used to pick them all up. The age is the post's,
+since Discord does not say when a reaction was added. The no-screenshots reply
+says how many were too old; a merge that did find newer ones mentions it only on
+the console, or a busy channel would repeat it on every merge.
+
 **And "at the end of a merge" now means after the composite was actually
 delivered — the same argument, one step further.** The paragraph above rules out
 marking at scan time because a merge that then fails would leave its shots
