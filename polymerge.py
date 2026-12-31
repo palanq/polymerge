@@ -1356,13 +1356,42 @@ def _region_ncc(warped_img, tmpl_gray, wmask, poly, min_px=40):
     return float((a * b).sum() / den) if den > 0 else 0.0
 
 
+# A weak whole-tile fog match (--fog-ncc up to FOG_LOCK_NCC) is overruled when
+# fewer than FOG_VETO_SHARE of the tile's pixels are fog-colored AND its top
+# wedge scores below FOG_VETO_WEDGE. Both are needed: fog half hidden by a city
+# fails the wedge (0.08-0.20) but keeps >= 0.29 of its pixels, and fog under the
+# smoke-and-flames effect keeps ~0 of its pixels but scores >= 0.65 on the wedge.
+# Misread terrain reads <= 0.09 and <= 0.50. See CLAUDE.md.
+FOG_VETO_SHARE = 0.18
+FOG_VETO_WEDGE = 0.57
+FOG_NO_GAIN = np.array([[1.0, 0.0]] * 3, np.float32)
+
+
+def _raw_fog_share(warped_img, template, wmask, poly, min_px=60):
+    """Fraction of a tile's pixels matching the template's fog color, with no
+    illumination fit, so it also works on a shot with too little fog to fit
+    (unfitted, the corpus's shots match almost as well)."""
+    r = poly_mask_bbox(poly, wmask.shape[1], wmask.shape[0])
+    if r is None:
+        return None
+    m, (x0, y0, x1, y1) = r
+    sel = (m > 0) & (wmask[y0:y1, x0:x1] > 0)
+    if sel.sum() < min_px:
+        return None
+    return float(fog_pixel_mask(warped_img[y0:y1, x0:x1],
+                                template[y0:y1, x0:x1], FOG_NO_GAIN)[sel].mean())
+
+
 def sample_tile(warped_img, wmask, tmpl_gray, poly, fog_ncc, min_valid_frac,
-                wedge_poly=None, fog_wedge_ncc=0.80):
+                wedge_poly=None, fog_wedge_ncc=0.80, template=None,
+                full_poly=None):
     """Classify one tile as fog or explored by correlating it against the
     template's fog art at the same spot.
 
     Never by saturation: mountains, snow and ice are as pale as fog. Real fog
-    scores a median 0.88 and explored tiles 0.02, with nothing in 0.16-0.54.
+    scores a median 0.88 and explored tiles 0.02, but a few explored tiles
+    (a ship on the rim, corner water) reach 0.40-0.47. `template` (color) and
+    `full_poly` (the uninset rhombus) enable the FOG_VETO_* check for those.
 
     `wedge_poly` adds a second test for fog partly hidden by a sprite to its
     south (tile_top_wedge); a big enough city reaches the wedge too, which
@@ -1383,6 +1412,12 @@ def sample_tile(warped_img, wmask, tmpl_gray, poly, fog_ncc, min_valid_frac,
     sub = warped_img[y0:y1, x0:x1]
     ncc = _region_ncc(warped_img, tmpl_gray, wmask, poly) or 0.0
     fog = ncc >= fog_ncc
+    if (fog and ncc < FOG_LOCK_NCC and template is not None
+            and full_poly is not None and wedge_poly is not None):
+        share = _raw_fog_share(warped_img, template, wmask, full_poly)
+        if share is not None and share < FOG_VETO_SHARE:
+            wedge_ncc = _region_ncc(warped_img, tmpl_gray, wmask, wedge_poly)
+            fog = wedge_ncc is None or wedge_ncc >= FOG_VETO_WEDGE
     if not fog and wedge_poly is not None:
         wedge_ncc = _region_ncc(warped_img, tmpl_gray, wmask, wedge_poly)
         if wedge_ncc is not None and wedge_ncc >= fog_wedge_ncc:
@@ -3539,7 +3574,9 @@ def sample_shot(run, n):
                             board.tile_poly(i, j, args.tile_inset),
                             args.fog_ncc, args.min_valid_frac,
                             wedge_poly=board.tile_top_wedge(i, j),
-                            fog_wedge_ncc=args.fog_wedge_ncc)
+                            fog_wedge_ncc=args.fog_wedge_ncc,
+                            template=board.template,
+                            full_poly=board.tile_poly(i, j))
             per = samples.setdefault((i, j), {})
             per.pop(n, None)
             if s is not None:
@@ -3714,8 +3751,8 @@ def parse_args():
                     help="a tile counts as fog when it correlates at least this "
                          "well with the template's fog art. Measured on a real "
                          "shot, genuine fog scores a median 0.88 and explored "
-                         "tiles 0.02, with nothing between 0.16 and 0.54, so "
-                         "anything in 0.3-0.5 gives the same answer. Replaces "
+                         "tiles 0.02. The rare explored tile that scores over "
+                         "this is caught by a per-pixel check. Replaces "
                          "the old saturation cutoff, which called mountains, "
                          "snow and ice fog because they are pale.")
     ap.add_argument("--fog-wedge-ncc", type=float, default=0.80,
@@ -4320,7 +4357,9 @@ def select_winners(run):
                     s = sample_tile(shots[n].warped, shots[n].wmask_raw, board.tmpl_gray, poly,
                                     args.fog_ncc, args.min_valid_frac,
                                     wedge_poly=wedge,
-                                    fog_wedge_ncc=args.fog_wedge_ncc)
+                                    fog_wedge_ncc=args.fog_wedge_ncc,
+                                    template=board.template,
+                                    full_poly=board.tile_poly(i, j))
                     if s is not None and s["explored"]:
                         raw_eligible.append(n)
                 if raw_eligible:
@@ -4554,7 +4593,9 @@ def paste_composite(run):
                             board.tile_poly(i, j, args.tile_inset),
                             args.fog_ncc, args.min_valid_frac,
                             wedge_poly=board.tile_top_wedge(i, j),
-                            fog_wedge_ncc=args.fog_wedge_ncc)
+                            fog_wedge_ncc=args.fog_wedge_ncc,
+                            template=board.template,
+                            full_poly=board.tile_poly(i, j))
                         if s is not None and s["explored"]:
                             base_explored.add((i, j))
         fog_only = None

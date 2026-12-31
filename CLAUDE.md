@@ -3051,6 +3051,31 @@ fog. The one flip at 0.80 that looks wrong isn't: `goon_test2` q.jpg tile
 (14,13) scores 0.986 on the wedge and its neighbors score 0.93–0.95 whole-tile
 fog in that same shot, so it is genuinely occluded fog.
 
+**A weak fog match is checked against the pixels and the wedge together**
+(`FOG_VETO_SHARE`, `FOG_VETO_WEDGE`, in `sample_tile`). A few explored tiles
+score just over `--fog-ncc`: a real player's merge lost a ship on the NW rim
+because its tile scored about 0.40-0.42, and the same shot resized or re-encoded put it on
+either side of 0.40 at random. The correlation is grayscale, so a pale sail over
+dark water can pass for fog facets. A tile scoring between `--fog-ncc` and
+`FOG_LOCK_NCC` is now called explored when **both** other tests say so. Measured
+over every tile the corpus calls fog, plus that pair:
+
+| tile | pixels matching fog | top-wedge NCC |
+|---|---|---|
+| terrain misread as fog (2 ships, 3 rim corner-water tiles, `test_ss_5` (11,7)) | <= 0.09 | <= 0.50 |
+| real fog half hidden by a city | >= 0.29 | 0.08-0.20 |
+| real fog under the smoke-and-flames effect | **~0** | >= 0.65 |
+
+Neither test works alone. Pixels alone would call smoke-darkened fog explored
+(a dozen tiles across the corpus), and the wedge alone would do it to fog behind
+a city. Pixel share cannot replace the correlation either: clearly explored
+tiles reach 0.54 (Polaris ice, pale sand). The known gap is smoky fog that is
+*also* behind a city, which no corpus shot shows. The pixel test uses no
+illumination fit, since fog brightness barely varies between shots (unfitted,
+the worst shot's median tile matches 0.858 against 0.863 fitted), so it also
+runs on a shot with too little fog to fit. `shoreline/` does not pass `template`
+and so keeps the plain test.
+
 Winner-per-tile is ranked by **ascending** `scale[n]` among sources that
 witness a tile as explored. Mind the direction: `scale[n]` is the factor that
 blows that shot *up* to template size, so the smallest value is the shot that
