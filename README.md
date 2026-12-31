@@ -85,6 +85,7 @@ permission here" without guessing.
 ```
 !merge [size] [layers...]
 !merge help
+!merge cleanup
 /merge
 /polymerge-help
 ```
@@ -93,6 +94,10 @@ permission here" without guessing.
 post shots into a channel or thread over time -- react 🗺️ on each screenshot
 and then run `!merge` with nothing attached. The bot reacts ✅ on each shot it
 used, so a later merge in the same place will not re-merge them.
+
+**`!merge cleanup`** (or `!merge clear`): react ✅ on every unmerged 🗺️
+screenshot in the last 500 messages without merging anything. For a shared
+channel full of marked shots from different games.
 
 **`/merge`**: attach up to three screenshots directly, with size and layers as
 typed options. It can also take a previous composite as `base` and update it

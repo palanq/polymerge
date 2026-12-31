@@ -900,6 +900,13 @@ composite twice. That is degenerate rather than a defect: a channel is one game,
 so a second simultaneous merge has nothing to add, and it costs a duplicate
 image rather than a wrong map. Don't "fix" it by moving the mark.
 
+**`!merge cleanup` (alias `clear`) applies the ✅ without merging**
+(`cleanup_marks`), for a shared channel where marked shots from different games
+pile up. It is the one deliberate exception to the ordering above. It reads
+`collect_marked_shots`, so it clears exactly what a bare `!merge` would have
+used, and it is prefix-only for the same reason the reaction scan is. It checks
+Add Reactions up front, because every refused reaction is still an API request.
+
 **And "at the end of a merge" now means after the composite was actually
 delivered — the same argument, one step further.** The paragraph above rules out
 marking at scan time because a merge that then fails would leave its shots
